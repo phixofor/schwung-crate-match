@@ -1,0 +1,57 @@
+# Builds and tests every push.
+# A tag such as v0.1.0 is also released.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: The tag must match module.json
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./crate-match/module.json').version")"
+
+      - name: Build and test
+        run: |
+          pip install ziglang==0.14.1
+          git clone --depth 1 --branch v1.11.0 https://github.com/charlesvestal/schwung "$RUNNER_TEMP/schwung"
+          ./build.sh "$RUNNER_TEMP/schwung/src/"
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Crate Match $GITHUB_REF_NAME" --generate-notes crate-match-module.tar.gz
+
+      - name: Update release.json, where Schwung Manager looks
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch origin main
+          git checkout -f -B main origin/main
+          cat > release.json <<EOF
+          {
+            "version": "${GITHUB_REF_NAME#v}",
+            "download_url": "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/crate-match-module.tar.gz"
+          }
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add release.json
+          git commit -m "Update release.json for $GITHUB_REF_NAME"
+          git push origin main

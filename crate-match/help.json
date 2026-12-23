@@ -1,0 +1,57 @@
+{
+ "title": "Crate Match",
+ "children": [
+  {
+   "title": "Overview",
+   "lines": [
+    "Play a loop. Turn the",
+    "wheel: your samples,",
+    "best fit first, in",
+    "time and in key.",
+    "",
+    "Click to keep one."
+   ]
+  },
+  {
+   "title": "Controls",
+   "lines": [
+    "Wheel: next sample",
+    "Click or Record: save",
+    "Knob 1: which samples",
+    "Knob 2: key",
+    "Knob 3: major/minor",
+    "Knob 4: pitch",
+    "Knob 5: tempo guess",
+    "Knob 6: start, beats",
+    "+Shift: start, 5 ms",
+    "Knob 7: level",
+    "Back: leave"
+   ]
+  },
+  {
+   "title": "Sounds wrong?",
+   "lines": [
+    "Tempo and key are",
+    "guesses. If it runs",
+    "off, turn knob 5. If",
+    "it starts on the",
+    "wrong beat, knob 6.",
+    "If it is out of tune,",
+    "knob 4 or knob 2.",
+    "",
+    "It remembers this for",
+    "each sample."
+   ]
+  },
+  {
+   "title": "Saved samples",
+   "lines": [
+    "Look in Samples,",
+    "Crate Match, in",
+    "Move's browser. They",
+    "are whole bars at the",
+    "tempo of your set."
+   ]
+  }
+ ]
+}

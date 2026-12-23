@@ -1,0 +1,22 @@
+{
+  "id": "crate-match",
+  "name": "Crate Match",
+  "abbrev": "CRM",
+  "version": "0.1.0",
+  "description": "Finds the samples on your Move that fit what is playing, and plays them in time and in key. Click to keep one.",
+  "author": "phixofor",
+  "license": "MIT",
+  "component_type": "tool",
+  "api_version": 2,
+  "min_host_version": "1.11.0",
+  "ui": "ui.js",
+  "dsp": "dsp.so",
+  "tool_config": {
+    "interactive": true,
+    "skip_file_browser": true,
+    "overtake": true
+  },
+  "capabilities": {
+    "button_passthrough": [40, 41, 42, 43, 85]
+  }
+}

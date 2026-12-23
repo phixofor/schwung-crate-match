@@ -1,0 +1,2 @@
+/* Only the entry: the C++ library in here must not mix with the one in Move. */
+{ global: move_plugin_init_v2; local: *; };
