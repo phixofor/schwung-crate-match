@@ -14,7 +14,11 @@ static host_api_v1_t H;
 
 X void sim_open(const char *) { memset(&H, 0, sizeof H); H.get_beat_position = get_beat; H.mapped_memory = mail; H.audio_out_offset = 256; memset(mail, 0, sizeof mail); beat_ = 0; playing = 0; P = move_plugin_init_v2(&H); P->create_instance(buf, nullptr); }
 X void sim_close(void) { P->destroy_instance(nullptr); }
-X int16_t *frame_step(void) { if (playing) beat_ += 128 * bpm_ / 60 / 44100; P->render_block(nullptr, audio, 128); return audio; }
+/* how many times the clip that plays was moved */
+static int moves, moving;
+X int moved(void) { return moves; }
+X double origin(void) { return S.cur ? S.cur->origin : -1; }
+X int16_t *frame_step(void) { if (playing) beat_ += 128 * bpm_ / 60 / 44100; P->render_block(nullptr, audio, 128); const int m = S.old && S.old == S.cur; moves += m && !moving; moving = m; return audio; }
 X void work(int reader) { if (reader) read_step(); else render_step(); }
 X char *mem(void) { return buf; }
 X int16_t *mix(void) { return (int16_t *)(mail + 256); }

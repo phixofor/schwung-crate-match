@@ -35,8 +35,8 @@ extern "C" {
 static const host_api_v1_t *host;
 
 struct Clip {
-    int id, frames; double beats, origin;            /* origin: the beat it starts on; below 0, the bar we are in */
-    std::atomic<int> ready { 0 };
+    int id, frames, begin; double beats, origin;     /* origin: the beat it starts on; -1, the bar we are in; -2, where the one before it did */
+    std::atomic<int> ready { 0 };                    /* so many frames are made, from begin and round */
     std::atomic<char> wave[129];                     /* how loud, along its length: '0' to '9' */
     int16_t *pcm;
 };
@@ -51,6 +51,7 @@ static struct {
     std::atomic<Clip *> next, back;                  /* to and from the callback */
     std::atomic<int> made, bad;                      /* the last job begun, and one that could not be read */
     std::atomic<int> done, total, lines, scanning;
+    std::atomic<double> now, base;                   /* the beat we are at, and the one the clip that plays starts on */
     /* the callback's own */
     Clip *cur, *old; long pos, oldpos; int fade, on, paused, seen;
     double beat, last, bpm, off; int ticks, bar, locked;
@@ -131,6 +132,9 @@ static Clip *make(const char *job, int number)
     if (!(size >= 64 && size <= MOST && speed > .1 && speed < 10 && len > 0) || !s.r.open(job + n)) { S.bad = id; return nullptr; }
     Clip *c = new Clip;
     c->id = id; c->frames = (int)lround(size); c->beats = beats; c->origin = origin;
+    /* begin where Move is, so that it is soon heard, however long it is */
+    const double turn = origin == -1 ? 0 : (S.now - (origin < 0 ? S.base.load() : origin)) / beats;
+    c->begin = std::min(c->frames - 1, (int)((turn - floor(turn)) * c->frames));
     for (int i = 0; i < 128; i++) c->wave[i] = '0';
     c->wave[128] = 0;
     if (!(c->pcm = (int16_t *)calloc((size_t)c->frames, 4))) { delete c; S.bad = id; return nullptr; }
@@ -143,27 +147,34 @@ static Clip *make(const char *job, int number)
     if (plain && fabs(s.step - 1) * c->frames < .5) s.step = 1;           /* then it is copied as it is */
 
     enum { N = 1024 };
-    int skip = 0;
+    int late = 0, warm = 0;
     if (!plain) {
         if (!st) st = new signalsmith::stretch::SignalsmithStretch<float>(1);
         st->presetDefault(2, RATE);
         st->reset();
         st->setTransposeSemitones((float)semis, 8000.f / RATE);
         /* what comes out now went in this long ago; begin that much earlier, and a little more to warm up */
-        const int late = (int)lround(st->inputLatency() / speed) + st->outputLatency(), warm = st->blockSamples();
-        skip = late + warm;
-        s.start(shift * s.r.rate - warm * speed * s.r.rate / RATE);
-    } else s.start(shift * s.r.rate);
+        late = (int)lround(st->inputLatency() / speed) + st->outputLatency(); warm = st->blockSamples();
+    }
+    int hush = 0;                                    /* so much of what comes out is from before that */
+    double owed = 0;
+    auto aim = [&](int f) {                          /* what comes next is frame f of ours */
+        const double step = plain ? s.step : speed * s.r.rate / RATE;
+        if (!plain) { st->reset(); hush = late + warm; owed = 0; }
+        s.start(shift * s.r.rate + (f - warm) * step);
+    };
+    aim(c->begin);
 
-    const int seam = !plain && wrap ? std::min(RATE / 50, c->frames / 4) : 0, end = c->frames + seam;
+    const int seam = !plain && (wrap || c->begin) ? std::min(RATE / 50, c->frames / 4) : 0, end = c->frames + seam;
     std::vector<float> in[2], out[2];
     for (int e = 0; e < 2; e++) { out[e].resize(N); in[e].resize((size_t)(N * speed) + 8); }
     float peak[128] = {};
-    double owed = 0;
     int published = 0;
-    for (int at = -skip; at < end;) {
+    for (int at = 0; at < end;) {
         if (S.quit || S.jobs != number) break;
-        const int m = std::min((int)N, end - at);
+        const int was = at;
+        int f = (c->begin + at) % c->frames;
+        const int m = std::min((int)N, hush + (wrap ? end - at : std::min(end - at, c->frames - f)));
         if (plain) s.pull(out[0].data(), out[1].data(), m);
         else {
             owed += m * speed;
@@ -173,25 +184,21 @@ static Clip *make(const char *job, int number)
             float *ip[2] = { in[0].data(), in[1].data() }, *op[2] = { out[0].data(), out[1].data() };
             st->process(ip, k, op, m);
         }
-        for (int i = std::max(0, -at); i < m; i++) {
-            const int f = at + i;
+        for (int i = hush; i < m; i++, at++, f = f + 1 < c->frames ? f + 1 : 0) {
             float l = out[0][i] * (float)gain, r = out[1][i] * (float)gain;
-            if (f < c->frames) {
+            if (at < c->frames) {
                 if (!wrap) { const float e = std::min(1.f, std::min(f, c->frames - 1 - f) / 220.f); l *= e; r *= e; }
                 put(c->pcm + 2 * f, loud(l)); put(c->pcm + 2 * f + 1, loud(r));
-                float &p = peak[(long long)f * 128 / c->frames];
-                p = std::max(p, std::max(fabsf(l), fabsf(r)));
-            } else {                                 /* on past the end, into the beginning: no click where it goes round */
-                const int g = f - c->frames; const float w = (float)g / seam, a = cosf(w * (float)M_PI_2), b = sinf(w * (float)M_PI_2);
-                put(c->pcm + 2 * g, loud(l * a + c->pcm[2 * g] / 32768.f * b)); put(c->pcm + 2 * g + 1, loud(r * a + c->pcm[2 * g + 1] / 32768.f * b));
+                const int b = (int)((long long)f * 128 / c->frames); const float v = std::max(fabsf(l), fabsf(r));
+                if (v > peak[b]) { peak[b] = v; c->wave[b] = (char)('0' + std::min(9, (int)(v * 9.99f))); }
+            } else {                                 /* once round and on a little, into what was made first: no click there */
+                const float w = (float)(at - c->frames) / seam, a = cosf(w * (float)M_PI_2), b = sinf(w * (float)M_PI_2);
+                put(c->pcm + 2 * f, loud(l * a + c->pcm[2 * f] / 32768.f * b)); put(c->pcm + 2 * f + 1, loud(r * a + c->pcm[2 * f + 1] / 32768.f * b));
             }
         }
-        at += m;
-        if (at > 0) {
-            const int have = std::min(at, c->frames);
-            for (int b = (int)((long long)c->ready * 128 / c->frames); b < 128 && b <= (long long)have * 128 / c->frames; b++) c->wave[b] = (char)('0' + std::min(9, (int)(peak[b] * 9.99f)));
-            c->ready = have;
-        }
+        hush = std::max(0, hush - m);
+        c->ready = std::min(at, c->frames);
+        if (!wrap && !f && at > was && at < end) aim(0);          /* past the end of a song, and on from its beginning */
         if (!published && (at >= RATE / 4 || at >= end)) { published = 1; give_up(S.next.exchange(c)); }
     }
     if (!published) { give_up(c); return nullptr; }
@@ -302,6 +309,11 @@ static void scan()
     found.erase(found.begin());
     std::sort(found.begin(), found.end(), [](const File &a, const File &b) { return a.time != b.time ? a.time > b.time : a.path < b.path; });    /* the newest first */
 
+    /* Schwung gives ui.js no file above 4 MB. A line is a path and at most 250 more; the oldest are left out. */
+    size_t room = 4 << 20, fit = 0;
+    while (fit < found.size() && found[fit].path.size() + 250 < room) room -= found[fit++].path.size() + 250;
+    found.resize(fit);
+
     const std::string name = std::string(S.dir) + "/index.txt", part = name + ".part";
     std::map<std::string, std::string> known;        /* "path\tsize\ttime\t" -> its line */
     if (FILE *f = fopen(name.c_str(), "r")) {
@@ -354,8 +366,8 @@ static void follow(int frames)
 {
     const double now = host && host->get_beat_position ? host->get_beat_position() : -1, step = frames * S.bpm / 60 / RATE;
     if (now < 0) {
-        if (S.last >= 0) { S.paused = 1; S.beat = 0; S.locked = 0; }          /* Move was stopped, and so are we */
-        else S.beat += step;
+        if (S.last >= 0) { S.paused = 1; S.beat = 0; S.locked = 0; if (S.cur) S.cur->origin = 0; }          /* Move was stopped, and so are we */
+        else if (!S.paused) S.beat += step;
         S.last = -1;
         return;
     }
@@ -385,8 +397,9 @@ static void add(const Clip *c, long &pos, int16_t *out, int frames, int from, in
 {
     const int ready = c->ready;
     for (int i = 0; i < frames; i++) {
+        const long made = pos - c->begin + (pos < c->begin ? c->frames : 0);
         const int g = from < to ? std::min(from + i, to) : std::max(from - i, to);
-        if (pos < ready) for (int e = 0; e < 2; e++) { const int v = out[2 * i + e] + get(c->pcm + 2 * pos + e) * g / FADE; out[2 * i + e] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+        if (made < ready) for (int e = 0; e < 2; e++) { const int v = out[2 * i + e] + get(c->pcm + 2 * pos + e) * g / FADE; out[2 * i + e] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
         if (++pos >= c->frames) pos = 0;
     }
 }
@@ -403,9 +416,9 @@ static void render(void *, int16_t *out, int frames)
     /* a new clip, once there is sound where we are in it */
     if (S.next.load() && !S.back.load()) { S.back = coming; coming = S.next.exchange(nullptr); }     /* taken before it is looked at: the renderer may throw away what is in next */
     if (idle && !fading) if (Clip *n = coming) {
-        if (n->origin < 0) { n->origin = S.last >= 0 ? S.bar * floor(S.beat / S.bar) : S.beat; }
+        if (n->origin < 0) n->origin = n->origin < -1 && S.cur ? S.cur->origin : S.last >= 0 ? S.bar * floor(S.beat / S.bar) : S.beat;
         const long p = place(n);
-        if (n->ready >= std::min((long)n->frames, p + RATE / 8)) {
+        if (n->ready >= std::min((long)n->frames, (p - n->begin + n->frames) % n->frames + RATE / 8)) {
             coming = nullptr;
             S.old = fading = S.cur; S.oldpos = S.pos; S.fade = S.seen;
             S.cur = n; S.pos = p; S.seen = 0;
@@ -415,7 +428,9 @@ static void render(void *, int16_t *out, int frames)
     if (S.cur && !S.old && want && S.seen) {
         long d = labs(place(S.cur) - S.pos);
         d = std::min(d, S.cur->frames - d);
-        if (d > RATE / 330) { S.old = S.cur; S.oldpos = S.pos; S.pos = place(S.cur); S.fade = S.seen; S.seen = 0; }
+        /* one made for another tempo can't keep up: let it slip a little, until the new one is ready */
+        const bool fits = fabs(S.cur->beats * 60 / S.bpm * RATE - S.cur->frames) < 1;
+        if (d > (fits ? RATE / 330 : RATE / 30)) { S.old = S.cur; S.oldpos = S.pos; S.pos = place(S.cur); S.fade = S.seen; S.seen = 0; }
     }
     if (S.old) {
         if (S.fade > 0) add(S.old, S.oldpos, out, frames, S.fade, std::max(0, S.fade - frames));
@@ -428,6 +443,7 @@ static void render(void *, int16_t *out, int frames)
         if (S.seen || to) add(S.cur, S.pos, out, frames, S.seen, to);
         S.seen = to;
     }
+    S.now = S.beat; S.base = S.cur ? S.cur->origin : 0;
     /* listen while we are silent and Move is not */
     if (S.last >= 0 && !S.seen && !S.old && host->mapped_memory && host->audio_out_offset) {
         const int16_t *mix = (const int16_t *)(host->mapped_memory + host->audio_out_offset);
@@ -442,7 +458,8 @@ static void copy(char *to, const char *from) { strncpy(to, from, TEXT - 1); to[T
 static void set_param(void *, const char *key, const char *val)
 {
     if (is(key, "tempo")) { double b; int bar; if (sscanf(val, "%lf %d", &b, &bar) == 2 && b > 10 && b < 1000 && bar > 0) { S.bpm = b; S.bar = bar; } }
-    if (is(key, "play")) { copy(S.job[(S.jobs + 1) & 3], val); S.jobs++; S.on = 1; if (S.last < 0) S.paused = 0; }
+    const bool play = is(key, "play");               /* "remake" is the same, but stays silent if Move was stopped */
+    if (play || is(key, "remake")) { copy(S.job[(S.jobs + 1) & 3], val); S.jobs++; S.on = 1; if (play && S.last < 0) S.paused = 0; }
     if (is(key, "quiet")) S.on = 0;
     if (is(key, "save") && !saving()) { copy(S.save[(S.saves + 1) & 1], val); S.saves++; }
     if (is(key, "scan") && !S.scanning) { copy(S.roots, val); S.scans++; }
@@ -487,7 +504,7 @@ static void *create(const char *dir, const char *)
 {
     snprintf(S.dir, sizeof S.dir, "%s", dir);
     S.quit = false; S.bpm = 120; S.bar = 4; S.last = -1; S.got = 0;
-    S.on = S.paused = S.seen = 0; S.beat = 0; S.bad = 0; S.made = (int)S.jobs; S.saves = S.saved = 0; S.done = S.lines = S.ears = 0; S.total = -1;
+    S.on = S.paused = S.seen = 0; S.beat = 0; S.now = S.base = 0; S.bad = 0; S.made = (int)S.jobs; S.saves = S.saved = 0; S.done = S.lines = S.ears = 0; S.total = -1;
 #ifndef __wasm__
     running = 0;
     for (long i = 0; i < 2; i++) { if (pthread_create(&threads[i], nullptr, worker, (void *)i)) break; running++; }

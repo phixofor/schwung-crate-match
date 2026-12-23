@@ -35,21 +35,23 @@ const INDEX = HOME + 'index.txt';                    /* dsp.so writes it, see de
 const CONFIG = HOME + 'config.json';                 /* the name Schwung keeps when the module is updated */
 /* Schwung writes what it reads of Move's set to MODEL while MODEL_ON exists: here, the beat a clip started on. */
 const MODEL_ON = '/data/UserData/schwung/move_model_on';
-const MODEL = '/data/UserData/schwung/move_model.json', MODEL_LOG = '/data/UserData/schwung/move_model.log';
+const MODEL = '/data/UserData/schwung/move_model.json';
+const MODEL_LOGS = ['/data/UserData/schwung/move_model.log', '/data/UserData/schwung/phase_model.log'];      /* it writes these too, and they only grow */
 
 const KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const PITCH = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 /* how much there is of each note, from the root up, in major and in minor */
 const PROFILES = [[1, .1, .6, .1, .8, .6, .15, .9, .1, .6, .3, .5], [1, .1, .6, .8, .1, .6, .1, .9, .5, .2, .6, .3]];
 const MINOR = /minor|dorian|phrygian|locrian|aeolian/i;
-const VOCALS = /vocal|voice|vox|acap|a cap|\bvoc|singing|choir|spoken|rap\b/i;
+const VOCALS = /vocal|voice|vox|acap|a cap|singing|choir|spoken|(?:^|[^a-z])(?:voc|rap(?![a-z]))/i;
 const DRUMS = /drum|beat|break|perc|\bhats?\b|kick|snare|clap|shaker|\btops?\b/i;
 const PLAIN = /^(vocals|drums|bass|other|accompaniment|instrumental)$/i;       /* names that say too little alone */
 const TONAL = .45;                                   /* less than this and it has no key */
 const VIEWS = ['All', 'Vocals', 'Loops'];
 const LONG = 64;                                     /* more beats than this is a song: it starts now, not in the middle */
 const LONGEST = 400;                                 /* seconds; dsp.so stops at 420 */
-const POLL_MS = 60, DRAW_MS = 60, SETTLE_MS = 90, NOTE_MS = 3500, LEAVE_MS = 500, INDEX_MS = 1500;
+const READ = 90;                                     /* seconds: dsp.so listens to no more of a file than this */
+const POLL_MS = 60, DRAW_MS = 60, SETTLE_MS = 90, NOTE_MS = 3500, LEAVE_MS = 500, INDEX_MS = 1500, REST_MS = 2000;
 
 /* Twelve numbers around zero, so that two such, multiplied, tell how alike they are: 1 is the same, -1 the opposite. */
 function level12(a) {
@@ -74,8 +76,8 @@ let items = new Map(), fresh = items, rows = [], lines = 0, stale = true;
 
 /* "Vox 124 Am.wav", "bass_F#min", "C maj": 0 to 11, and 12 more for minor. A letter alone says nothing. */
 function keyInName(name) {
-    const m = /(?:^|[^A-Za-z#])([A-G])(#|b|♯|♭)?[ _-]?(minor|major|min|maj|m)?(?![A-Za-z#])/.exec(name.replace(/\.\w+$/, ''));
-    if (!m || (!m[2] && !m[3])) return -1;
+    const m = [...name.replace(/\.\w+$/, '').matchAll(/(?:^|[^A-Za-z#])([A-G])(#|b|♯|♭)?[ _-]?(minor|major|min|maj|m)?(?![A-Za-z#])/g)].find(m => m[2] || m[3]);
+    if (!m) return -1;
     const sharp = m[2] === '#' || m[2] === '♯' ? 1 : m[2] ? 11 : 0;
     return (PITCH[m[1]] + sharp) % 12 + (/^mi|^m$/.test(m[3] || '') ? 12 : 0);
 }
@@ -87,9 +89,10 @@ function parse(line) {
     const seconds = +f[3], guess = f[8].split(' ').map(g => g.split(':').map(Number)).filter(g => g.length === 3 && g[0] > 0 && g[1] > 0);
     const parts = f[0].split('/'), file = parts.pop(), name = file.replace(/\.\w+$/, ''), folder = parts[parts.length - 1];
     if (!(seconds > 0) || !guess.length) return { path: f[0] };
-    const key = keyInName(file), tonal = key >= 0 || (+f[6] >= TONAL && !DRUMS.test(name));
+    /* "Beat It (Acapella)" is no drum loop */
+    const key = keyInName(file), sung = VOCALS.test(f[0].slice(LIBRARY.length)), tonal = key >= 0 || (+f[6] >= TONAL && (sung || !DRUMS.test(name)));
     return {
-        path: f[0], folder, seconds, rms: +f[4], peak: +f[5], tonal, guess,
+        path: f[0], folder, seconds, rms: +f[4], peak: +f[5], tonal, sung, guess,
         name: PLAIN.test(name) ? folder + ' ' + name : name,
         like: tonal ? likeness(key >= 0 ? profile(key) : f[7].split(' ').map(Number)) : null
     };
@@ -137,10 +140,10 @@ function sort() {
     const folders = {};
     let all = [...items.values()];
     all.forEach(x => { folders[x.folder] = 1; });
-    views = [...VIEWS, ...Object.keys(folders).sort()];
+    views = [...VIEWS, ...Object.keys(folders).sort().map(f => f + '/')];          /* a folder may be called Loops too */
     if (!views.includes(config.view)) config.view = VIEWS[0];
-    if (config.view === 'Vocals') all = all.filter(x => VOCALS.test(x.path.slice(LIBRARY.length)));
-    else if (config.view !== 'All' && config.view !== 'Loops') all = all.filter(x => x.folder === config.view);
+    if (config.view === 'Vocals') all = all.filter(x => x.sung);
+    else if (config.view !== 'All' && config.view !== 'Loops') all = all.filter(x => x.folder + '/' === config.view);
     list = all.map(x => [x, fit(x)]);
     if (config.view === 'Loops') list = list.filter(([, f]) => f.loop && f.beats <= LONG);
     list.sort((a, b) => b[1].score - a[1].score || (a[0].path < b[0].path ? -1 : 1));
@@ -152,6 +155,7 @@ const place = () => chosen ? list.findIndex(x => x.path === chosen.path) : -1;
 /* ---------- playing it ---------- */
 let id = 0, soundAt = 0, state = {}, wave = '', waveOf = '';
 let saving = 0;
+let asked = false, sounding = '', since = 0;         /* asked: somebody turned something; since: the first id that was this file */
 
 function tell(k, v) { return host_module_set_param_blocking(k, String(v), 100); }
 
@@ -173,14 +177,16 @@ function origin() {
 function sound() {
     const x = chosen, e = edit(x), f = how = fit(x), beat = f.len / f.beats;       /* one of Move's beats, in seconds of the file */
     let total = f.beats;
-    if (f.loop) while (total < 4 || total % 1) total *= 2;
+    if (f.loop) while (total % 4) total *= 2;
     else total = Math.max(4, Math.ceil(total / 4) * 4);
     total = Math.min(total, Math.floor(LONGEST * tempo / 240) * 4);
     const song = !f.loop && total > LONG, plain = !x.tonal && !f.semis && Math.abs(Math.log2(f.speed)) < .2;
-    const gain = Math.min(.98 / x.peak, Math.min(.16 / x.rms, .9 / x.peak) * Math.pow(10, (e.level || 0) / 20));
+    const gain = Math.min(.98 / (x.seconds > READ ? 1 : x.peak), Math.min(.16 / x.rms, .9 / x.peak) * Math.pow(10, (e.level || 0) / 20));
     const shift = -(e.start || 0) * beat - (e.fine || 0) / 1000;
     const from = host_get_move_info(), playing = from && from.playing;
-    if (tell('play', [++id, song || !playing ? -1 : origin(), f.first, f.len, shift.toFixed(5), total, tempo, f.speed.toFixed(7), f.semis, plain ? 1 : 0, f.loop ? 1 : 0, gain.toFixed(4), x.path].join(' '))) { soundAt = 0; wave = ''; waveOf = ''; }
+    if (x.path !== sounding) { sounding = x.path; since = id + 1; }
+    const start = !song && playing ? origin() : state.clip >= since ? -2 : -1;      /* -2: go on from where we are in it */
+    if (tell(asked ? 'play' : 'remake', [++id, start, f.first, f.len, shift.toFixed(5), total, tempo, f.speed.toFixed(7), f.semis, plain ? 1 : 0, f.loop ? 1 : 0, gain.toFixed(4), x.path].join(' '))) { soundAt = 0; wave = ''; waveOf = ''; asked = false; }
 }
 const soon = () => { soundAt = Date.now() + SETTLE_MS; dirty = true; };
 
@@ -214,17 +220,21 @@ const keyName = k => KEYS[k % 12] + (k < 12 ? ' major' : ' minor');
 /* ---------- turning and clicking ---------- */
 let note = '', noteAt = 0, dirty = true, shift = false;
 function say(text) { note = text; noteAt = Date.now(); dirty = true; announce(text); }
-function save() { host_write_file(CONFIG, JSON.stringify(config)); }
+let unsaved = false;
+/* by way of another file, so that a power loss leaves the old one or the new one */
+function save() { unsaved = false; if (host_write_file(CONFIG + '.part', JSON.stringify(config))) os.rename(CONFIG + '.part', CONFIG); }
 
 /* Remembered for the sample, unless it is what it would be anyway. */
 function change(what, v, usual) {
     const e = { ...edit(chosen) };
     if (v === usual) delete e[what]; else e[what] = v;
     if (Object.keys(e).length) config.edits[chosen.path] = e; else delete config.edits[chosen.path];
+    unsaved = true;
 }
 
 function turn(knob, d) {
     if (saving) return;
+    asked = true;
     if (knob < 0) {
         if (!list.length) return;
         const at = place();
@@ -235,6 +245,7 @@ function turn(knob, d) {
     }
     if (knob === 0) {
         config.view = views[wrap(views.indexOf(config.view) + d, views.length)];
+        unsaved = true;
         sort();
         return say(config.view + ': ' + list.length);
     }
@@ -329,12 +340,12 @@ function draw() {
 }
 
 /* ---------- Schwung's hooks ---------- */
-let ready = false, polledAt = 0, indexAt = 0, leaving = 0, left = false, turned = [], heardTempo = 0, tempoAt = 0, scanTotal = -1;
+let ready = false, polledAt = 0, indexAt = 0, leaving = 0, left = false, turned = [], heardTempo = 0, tempoAt = 0, bar = 4, scanTotal = -1;
 function forget(path) { try { os.remove(path); } catch (e) { /* not there */ } }
 
 globalThis.init = function () {
     items = fresh = new Map(); rows = []; lines = 0; stale = true; list = []; chosen = null; how = null; id = 0; soundAt = 0; state = {}; wave = ''; waveOf = ''; saving = 0;
-    key = 0; keyFrom = ''; note = ''; shift = false; ready = false; polledAt = 0; indexAt = 0; leaving = 0; left = false; turned = []; heardTempo = 0; scanTotal = -1; drawnAt = 0; dirty = true;
+    key = 0; keyFrom = ''; note = ''; shift = false; ready = false; polledAt = 0; indexAt = 0; leaving = 0; left = false; turned = []; heardTempo = 0; bar = 4; scanTotal = -1; drawnAt = 0; dirty = true; unsaved = false; asked = false; sounding = ''; since = 0;
     try { config = JSON.parse(host_read_file(CONFIG)) || {}; } catch (e) { config = {}; }
     if (!config.edits || typeof config.edits !== 'object') config.edits = {};
     forget(MODEL);                                   /* an old one would be out of date */
@@ -343,11 +354,13 @@ globalThis.init = function () {
 };
 
 function watchTempo(t) {
-    const m = host_get_move_info(), v = m && m.tempo > 0 ? m.tempo : 0;
+    const m = host_get_move_info(), v = m && m.tempo > 0 ? m.tempo : 0, b = m && m.tsUpper === 3 ? 3 : 4;
     if (!v) return;
     if (v !== heardTempo) { heardTempo = v; tempoAt = t; }       /* wait until the knob rests */
-    if (v === tempo || (t - tempoAt < 300 && chosen)) return;
-    if (!tell('tempo', v + ' ' + (m.tsUpper === 3 ? 3 : 4))) return;
+    if ((v === tempo && b === bar) || (t - tempoAt < 300 && chosen)) return;
+    if (!tell('tempo', v + ' ' + b)) return;
+    bar = b;
+    if (v === tempo) return;
     tempo = v; stale = true;
     if (chosen) soon();
 }
@@ -355,8 +368,7 @@ function watchTempo(t) {
 globalThis.tick = function () {
     const t = Date.now();
     if (!ready) {                                    /* dsp.so is loaded in the background */
-        ready = poll();
-        if (ready) { tell('tempo', tempo + ' 4'); tell('scan', [SAVED, ...ROOTS].join('\n')); }
+        ready = poll() && tell('tempo', tempo + ' 4') && tell('scan', [SAVED, ...ROOTS].join('\n'));      /* until it has heard it all */
     }
     if (leaving) {
         if (left || (t - leaving < LEAVE_MS && (state.at >= 0 || t - leaving < 60))) { if (!left) poll(); return; }
@@ -377,6 +389,7 @@ globalThis.tick = function () {
     if (stale) sort();
     if (soundAt && t >= soundAt && ready && !saving) sound();
     if (note && !saving && t - noteAt > NOTE_MS) { note = ''; dirty = true; }
+    if (unsaved && t - noteAt > REST_MS) save();
     if (dirty && t - drawnAt >= DRAW_MS) { drawnAt = t; dirty = false; draw(); }
 };
 
@@ -402,5 +415,5 @@ globalThis.onMidiMessageExternal = function () {};
 globalThis.onUnload = function () {
     if (!left && ready) save();                      /* closed from outside */
     forget(MODEL_ON);
-    forget(MODEL_LOG);
+    MODEL_LOGS.forEach(forget);
 };

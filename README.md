@@ -34,6 +34,8 @@ What you change with knobs 4 to 7 is remembered for each sample.
 
 - **The first time, it reads your whole library.** That goes on in the background, newest files first, and you can start turning the wheel at once. Later it reads only what is new.
 - **It reads** WAV, AIFF, MP3 and FLAC in `Samples` and `Recordings`. Single hits and files shorter than 1.2 seconds are left out.
+- **Loops** play in step with the loop on Move. **Whole songs** start when you turn to them, and go on playing while you turn the knobs.
+- **In a very large library** only the newest 12,000 files or so are listed.
 - **Saved samples** are in `Samples/Crate Match`. Your own files are never changed.
 - **The key** is the one of your set. If that is C major, which is what Move starts with, it listens to your loop for 8 seconds and makes a guess, shown with a question mark.
 - **Tempo and key are guesses**, and sometimes wrong. If a sample runs away from the beat, turn knob 5. If it starts on the wrong beat, knob 6. If it is out of tune, knob 4 or 2.

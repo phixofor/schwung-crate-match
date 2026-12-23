@@ -41,11 +41,13 @@ int main(int, char **v)
         beat = 0; int id = 100 * round; char job[2048];
         /* turn the wheel faster than it can keep up, at every stage of the work */
         srand(round + 1);
-        for (int i = 0; i < 60; i++) { snprintf(job, sizeof job, "%d %d 0 4 0.25 8 120 %.4f %d %d 1 0.7 %s", ++id, i % 3 - 1, 1.0 + (i % 5) * .04, i % 7 - 3, i % 4 == 0, file[i % file.size()].c_str()); P->set_param(I, "play", job); for (int k = rand() % 40; k--;) frame(300); }
+        for (int i = 0; i < 60; i++) { snprintf(job, sizeof job, "%d %d 0 4 0.25 8 120 %.4f %d %d 1 0.7 %s", ++id, i % 4 - 2, 1.0 + (i % 5) * .04, i % 7 - 3, i % 4 == 0, file[i % file.size()].c_str()); P->set_param(I, "play", job); for (int k = rand() % 40; k--;) frame(300); }
         const double t1 = now(); until([&] { return st[0] == id && st[1] == 100; }, 30, "rendering"); printf("  rendered in %.2f s\n", now() - t1);
         long top = 0; for (int k = 0; k < 1400; k++) { frame(0); if (loudest > top) top = loudest; } CHECK(top > 100);
         P->set_param(I, "save", (std::to_string(id) + " " + wav).c_str()); state(); until([] { return abs(st[5]) == st[4]; }, 20, "saving"); CHECK(st[5] > 0);
         struct stat q; CHECK(!stat(wav.c_str(), &q)); printf("  saved %ld bytes\n", (long)q.st_size); CHECK(q.st_size == 44 + 4 * 44100 * 4);
+        /* late in something long: heard long before all of it is made */
+        snprintf(job, sizeof job, "%d 0 0 4 0 400 120 1.1 2 0 1 0.7 %s", ++id, file[0].c_str()); P->set_param(I, "play", job); int tick = 0; until([&] { beat = 380 + (++tick & 1) / 24.; return st[0] == id; }, 30, "the end of something long"); printf("  heard with %d %% made\n", st[1]); CHECK(st[1] < 80);
         P->set_param(I, "play", "9999 0 0 4 0 8 120 1 0 0 1 1 /not/there.wav"); until([] { return st[3] == 9999; }, 5, "bad file");
         P->set_param(I, "quiet", "1"); for (int k = 0; k < 8; k++) frame(100); CHECK(!loudest); beat = -1; for (int k = 0; k < 8; k++) frame(100);
         if (round == 2) { snprintf(job, sizeof job, "%d -1 0 4 0 8 120 1.1 2 0 1 0.7 %s", ++id, file[0].c_str()); P->set_param(I, "play", job); frame(3000); }     /* close in the middle of it */
