@@ -40,6 +40,7 @@ What you change with knobs 4 to 7 is remembered for each sample.
 - **The key** is the one of your set. If that is C major, which is what Move starts with, it listens to your loop for 8 seconds and makes a guess, shown with a question mark.
 - **Tempo and key are guesses**, and sometimes wrong. If a sample runs away from the beat, turn knob 5. If it starts on the wrong beat, knob 6. If it is out of tune, knob 4 or 2.
 - **Names help.** With `Hook 90 Cm.wav` it doesn't have to guess.
+- **Leave with Back.** Shift + volume + Back puts a tool aside without telling it, and then the sample plays on until you open Crate Match again.
 - **Drum loops** follow the tempo like a record does, so they keep their punch. Changes of more than about 15 % are stretched instead.
 
 ## How good are the guesses?
