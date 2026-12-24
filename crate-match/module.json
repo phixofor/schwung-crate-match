@@ -2,7 +2,7 @@
   "id": "crate-match",
   "name": "Crate Match",
   "abbrev": "CRM",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Finds the samples on your Move that fit what is playing, and plays them in time and in key. Click to keep one.",
   "author": "phixofor",
   "license": "MIT",

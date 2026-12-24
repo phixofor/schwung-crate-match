@@ -40,7 +40,12 @@
     "knob 4 or knob 2.",
     "",
     "It remembers this for",
-    "each sample."
+    "each sample.",
+    "",
+    "Plays on after you",
+    "left? Open it again",
+    "and leave with Back,",
+    "not Shift+Vol+Back."
    ]
   },
   {
@@ -49,8 +54,8 @@
     "Look in Samples,",
     "Crate Match, in",
     "Move's browser. They",
-    "are whole bars at the",
-    "tempo of your set."
+    "are whole bars at",
+    "your set's tempo."
    ]
   }
  ]
