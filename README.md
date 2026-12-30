@@ -4,7 +4,7 @@ A [Schwung](https://github.com/charlesvestal/schwung) tool for Ableton Move. Pla
 
 It changes the tempo and pitch of every sample to match your set, and plays it on top of what Move is playing. What you keep is saved as a new WAV file, whole bars long, ready to load into a track.
 
-> **Not yet tried on a real Move.** It is tested against a simulated one. Back up sets you care about first.
+> Tried on a real Move, and tested against a simulated one. Back up sets you care about first.
 
 ## Install
 
